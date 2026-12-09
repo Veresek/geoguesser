@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import { MapContainer } from "react-leaflet/MapContainer";
 import { TileLayer } from "react-leaflet/TileLayer";
@@ -10,9 +10,15 @@ import { Polyline } from "react-leaflet/Polyline";
 import { Tooltip } from "react-leaflet/Tooltip";
 import { useMap, useMapEvents } from "react-leaflet/hooks";
 import polandOutline from "@/data/poland-outline.json";
+import { ROUNDS_PER_GAME, type PublicTargetCity, type GuessResponse } from "@/lib/game-types";
 
-export type TargetCity = {
+export type { PublicTargetCity };
+
+type RoundSummary = {
+	round: number;
 	city: string;
+	distanceKm: number;
+	score: number;
 	lat: number;
 	lng: number;
 };
@@ -37,29 +43,6 @@ const outsidePoland: [number, number][][] = [
 
 const fallbackTileUrl =
 	"https://basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}.png";
-
-function haversineKm(
-	lat1: number,
-	lng1: number,
-	lat2: number,
-	lng2: number,
-): number {
-	const R = 6371;
-	const toRad = (d: number) => (d * Math.PI) / 180;
-	const dLat = toRad(lat2 - lat1);
-	const dLng = toRad(lng2 - lng1);
-	const a =
-		Math.sin(dLat / 2) ** 2 +
-		Math.cos(toRad(lat1)) *
-			Math.cos(toRad(lat2)) *
-			Math.sin(dLng / 2) ** 2;
-	return 2 * R * Math.asin(Math.sqrt(a));
-}
-
-// 0 km -> 5000 pkt, 50 km -> ok. 3580, 100 km -> ok. 2570, 300 km -> ok. 680
-function calcScore(distanceKm: number): number {
-	return Math.round(5000 * Math.exp(-distanceKm / 150));
-}
 
 function formatDistance(distanceKm: number): string {
 	if (distanceKm < 1) {
@@ -111,6 +94,21 @@ function MapZoomBounds() {
 	return null;
 }
 
+function MapRoundReset({ resetToken }: { resetToken: string }) {
+	const map = useMap();
+	const isFirstMount = useRef(true);
+
+	useEffect(() => {
+		if (isFirstMount.current) {
+			isFirstMount.current = false;
+			return;
+		}
+		map.fitBounds(polandBounds);
+	}, [map, resetToken]);
+
+	return null;
+}
+
 function MapClickHandler({
 	disabled,
 	onSelect,
@@ -130,40 +128,204 @@ function MapClickHandler({
 }
 
 export default function PolandMap({
-	targetCity,
+	initialCities,
+	initialGameId,
+	initialError = null,
+	playerName,
 	tileUrl = fallbackTileUrl,
 }: {
-	targetCity: TargetCity | null;
+	initialCities: PublicTargetCity[];
+	initialGameId: string | null;
+	initialError?: string | null;
+	playerName: string;
 	tileUrl?: string;
 }) {
+	const [cities, setCities] = useState<PublicTargetCity[]>(initialCities);
+	const [gameError, setGameError] = useState<string | null>(initialError);
+	const [gameId, setGameId] = useState<string | null>(initialGameId);
+	const [currentRound, setCurrentRound] = useState(0);
 	const [markerPosition, setMarkerPosition] = useState<[number, number] | null>(
 		null,
 	);
 	const [isLocked, setIsLocked] = useState(false);
+	const [roundHistory, setRoundHistory] = useState<RoundSummary[]>([]);
+	const [showSummary, setShowSummary] = useState(false);
+	const [isStartingNewGame, setIsStartingNewGame] = useState(false);
+	const [isSubmittingGuess, setIsSubmittingGuess] = useState(false);
+	const [isLoadingNextRound, setIsLoadingNextRound] = useState(false);
+	const summaryDialogRef = useRef<HTMLDialogElement>(null);
 
-	const canConfirm = markerPosition !== null && !isLocked;
-	const targetCoords: [number, number] | null = targetCity
-		? [targetCity.lat, targetCity.lng]
+	useEffect(() => {
+		const dialog = summaryDialogRef.current;
+		if (!dialog) return;
+
+		if (showSummary && !dialog.open) {
+			dialog.showModal();
+		} else if (!showSummary && dialog.open) {
+			dialog.close();
+		}
+	}, [showSummary]);
+
+	const totalRounds = ROUNDS_PER_GAME;
+	const targetCity = cities[currentRound] ?? null;
+	const canConfirm =
+		markerPosition !== null &&
+		!isLocked &&
+		targetCity !== null &&
+		gameId !== null &&
+		!isStartingNewGame &&
+		!isSubmittingGuess;
+	const isLastRound = currentRound >= totalRounds - 1;
+	const totalScore = roundHistory.reduce((sum, entry) => sum + entry.score, 0);
+	const currentResult = isLocked
+		? (roundHistory.find(entry => entry.round === currentRound + 1) ?? null)
 		: null;
-	const roundResult =
-		isLocked && markerPosition && targetCity
-			? (() => {
-					const distanceKm = haversineKm(
-						markerPosition[0],
-						markerPosition[1],
-						targetCity.lat,
-						targetCity.lng,
-					);
-					return {
-						distanceKm,
-						score: calcScore(distanceKm),
-					};
-				})()
-			: null;
+	const targetCoords: [number, number] | null = currentResult
+		? [currentResult.lat, currentResult.lng]
+		: null;
 
-	function handleConfirm() {
-		if (!canConfirm) return;
-		setIsLocked(true);
+	async function handleConfirm() {
+		if (!canConfirm || !markerPosition || !targetCity || !gameId) return;
+
+		setIsSubmittingGuess(true);
+		setGameError(null);
+		try {
+			const response = await fetch("/api/guess", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					gameId,
+					roundIndex: currentRound,
+					cityId: targetCity.id,
+					lat: markerPosition[0],
+					lng: markerPosition[1],
+				}),
+			});
+			const payload = (await response.json()) as GuessResponse & {
+				error?: string;
+			};
+			if (!response.ok) {
+				setGameError(payload.error ?? "Nie udało się sprawdzić strzału.");
+				return;
+			}
+
+			setIsLocked(true);
+			setRoundHistory(prev => [
+				...prev,
+				{
+					round: currentRound + 1,
+					city: payload.city,
+					distanceKm: payload.distanceKm,
+					score: payload.score,
+					lat: payload.lat,
+					lng: payload.lng,
+				},
+			]);
+		} catch (error) {
+			setGameError(
+				error instanceof Error
+					? error.message
+					: "Błąd podczas sprawdzania strzału.",
+			);
+		} finally {
+			setIsSubmittingGuess(false);
+		}
+	}
+
+	async function handleNextOrSummary() {
+		if (!isLocked || isLoadingNextRound) return;
+
+		if (isLastRound) {
+			setShowSummary(true);
+			return;
+		}
+
+		if (!gameId) {
+			setGameError("Brak identyfikatora gry. Rozpocznij nową grę.");
+			return;
+		}
+
+		setIsLoadingNextRound(true);
+		setGameError(null);
+		try {
+			const nextRoundIndex = currentRound + 1;
+			const response = await fetch("/api/game/round", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ gameId, roundIndex: nextRoundIndex }),
+			});
+			const payload = (await response.json()) as {
+				city?: PublicTargetCity;
+				error?: string;
+			};
+			const nextCity = payload.city;
+			if (
+				!response.ok ||
+				!nextCity ||
+				typeof nextCity !== "object" ||
+				typeof nextCity.id !== "string" ||
+				typeof nextCity.city !== "string"
+			) {
+				setGameError(payload.error ?? "Nie udało się wylosować kolejnego miasta.");
+				return;
+			}
+
+			setCities(prev => [...prev.slice(0, nextRoundIndex), nextCity]);
+			setCurrentRound(nextRoundIndex);
+			setMarkerPosition(null);
+			setIsLocked(false);
+		} catch (error) {
+			setGameError(
+				error instanceof Error
+					? error.message
+					: "Błąd podczas losowania kolejnego miasta.",
+			);
+		} finally {
+			setIsLoadingNextRound(false);
+		}
+	}
+
+	async function handleNewGame() {
+		if (isStartingNewGame) return;
+
+		setIsStartingNewGame(true);
+		setGameError(null);
+
+		try {
+			const response = await fetch("/api/game", { method: "POST" });
+			const payload = (await response.json()) as {
+				gameId?: string;
+				cities?: PublicTargetCity[];
+				error?: string;
+			};
+
+			if (
+				!response.ok ||
+				!payload.gameId ||
+				!Array.isArray(payload.cities) ||
+				payload.cities.length === 0
+			) {
+				setGameError(payload.error ?? "Nie udało się rozpocząć nowej gry.");
+				return;
+			}
+
+			setCities(payload.cities);
+			setGameId(payload.gameId ?? null);
+			setCurrentRound(0);
+			setMarkerPosition(null);
+			setIsLocked(false);
+			setRoundHistory([]);
+			setShowSummary(false);
+			setIsLoadingNextRound(false);
+		} catch (error) {
+			setGameError(
+				error instanceof Error
+					? error.message
+					: "Błąd podczas losowania nowej gry.",
+			);
+		} finally {
+			setIsStartingNewGame(false);
+		}
 	}
 
 	return (
@@ -176,6 +338,7 @@ export default function PolandMap({
 				className="h-full w-full">
 				<TileLayer url={tileUrl} />
 				<MapZoomBounds />
+				<MapRoundReset resetToken={`${gameId}-${currentRound}`} />
 				<Polygon
 					positions={outsidePoland}
 					pathOptions={{
@@ -188,7 +351,12 @@ export default function PolandMap({
 					}}
 				/>
 				<MapClickHandler
-					disabled={isLocked}
+					disabled={
+						isLocked ||
+						targetCity === null ||
+						isStartingNewGame ||
+						isLoadingNextRound
+					}
 					onSelect={setMarkerPosition}
 				/>
 				{isLocked && markerPosition && targetCoords && (
@@ -231,10 +399,44 @@ export default function PolandMap({
 				)}
 			</MapContainer>
 
+			<header className="fixed top-4 left-14 right-4 z-[1000] flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-300 bg-white/95 px-4 py-2 text-sm text-slate-900 shadow-md backdrop-blur-xs sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
+				<p className="font-semibold text-slate-800">
+					Runda {Math.min(currentRound + 1, totalRounds)} / {totalRounds}
+				</p>
+				{playerName && (
+					<p className="text-slate-600">
+						Gracz: <span className="font-semibold text-slate-800">{playerName}</span>
+					</p>
+				)}
+				<p className="text-slate-700">
+					Suma:{" "}
+					<span className="font-bold text-emerald-700">{totalScore} pkt</span>
+				</p>
+				<button
+					type="button"
+					aria-disabled={isStartingNewGame}
+					onClick={handleNewGame}
+					className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
+						isStartingNewGame
+							? "cursor-wait border border-slate-300 bg-slate-100 text-slate-600"
+							: "cursor-pointer bg-slate-900 text-white hover:bg-slate-800"
+					}`}>
+					{isStartingNewGame ? "Losowanie..." : "Nowa gra"}
+				</button>
+			</header>
+
+			{gameError && (
+				<p
+					role="alert"
+					className="fixed top-20 right-4 z-[1000] max-w-xs rounded-lg border border-red-200 bg-white/95 p-3 text-xs text-red-700 shadow-md backdrop-blur-xs lg:top-4">
+					{gameError}
+				</p>
+			)}
+
 			<div
 				aria-live="polite"
 				className="pointer-events-none fixed bottom-22 right-5 z-[1000] sm:bottom-8 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
-				{roundResult && targetCity && (
+				{currentResult && targetCity && (
 					<section
 						aria-label="Wynik rundy"
 						className="pointer-events-auto rounded-xl border border-slate-300 bg-white/95 px-5 py-3 text-center text-slate-900 shadow-lg backdrop-blur-xs">
@@ -248,13 +450,13 @@ export default function PolandMap({
 							<p className="text-sm text-slate-700">
 								Odległość:{" "}
 								<span className="font-semibold text-slate-900">
-									{formatDistance(roundResult.distanceKm)}
+									{formatDistance(currentResult.distanceKm)}
 								</span>
 							</p>
 							<p className="text-sm text-slate-700">
 								Wynik:{" "}
 								<span className="text-base font-bold text-emerald-700">
-									{roundResult.score} / 5000 pkt
+									{currentResult.score} / 5000 pkt
 								</span>
 							</p>
 						</div>
@@ -262,17 +464,107 @@ export default function PolandMap({
 				)}
 			</div>
 
-			<button
-				type="button"
-				aria-disabled={!canConfirm}
-				onClick={handleConfirm}
-				className={`absolute bottom-8 right-5 z-[1000] min-h-11 rounded-lg px-5 py-2.5 text-sm font-semibold shadow-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
-					canConfirm
-						? "cursor-pointer bg-emerald-700 text-white hover:bg-emerald-800"
-						: "cursor-not-allowed border border-slate-300 bg-slate-100 text-slate-600"
-				}`}>
-				{isLocked ? "Zatwierdzono" : "Zatwierdź"}
-			</button>
+			{!isLocked ? (
+				<button
+					type="button"
+					aria-disabled={!canConfirm}
+					onClick={handleConfirm}
+					className={`absolute bottom-8 right-5 z-[1000] min-h-11 rounded-lg px-5 py-2.5 text-sm font-semibold shadow-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
+						canConfirm
+							? "cursor-pointer bg-emerald-700 text-white hover:bg-emerald-800"
+							: "cursor-not-allowed border border-slate-300 bg-slate-100 text-slate-600"
+					}`}>
+					{isSubmittingGuess ? "Sprawdzanie..." : "Zatwierdź"}
+				</button>
+			) : (
+				<button
+					type="button"
+					disabled={isLoadingNextRound}
+					onClick={handleNextOrSummary}
+					className="absolute bottom-8 right-5 z-[1000] min-h-11 cursor-pointer rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-md transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-wait disabled:bg-slate-600">
+					{isLoadingNextRound
+						? "Losowanie miasta..."
+						: isLastRound
+							? "Podsumowanie"
+							: "Następna runda"}
+				</button>
+			)}
+
+			<dialog
+				ref={summaryDialogRef}
+				aria-labelledby="game-summary-title"
+				onClose={() => setShowSummary(false)}
+				className="m-auto w-[min(92vw,30rem)] rounded-2xl border border-slate-300 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/50">
+				<h2
+					id="game-summary-title"
+					className="text-lg font-bold text-slate-900">
+					Koniec gry — podsumowanie
+				</h2>
+				<p className="mt-1 text-sm text-slate-700">
+					Łączny wynik:{" "}
+					<span className="text-base font-bold text-emerald-700">
+						{totalScore} / {totalRounds * 5000} pkt
+					</span>
+				</p>
+
+				<table className="mt-4 w-full border-collapse text-left text-sm">
+					<caption className="sr-only">Wyniki wszystkich rund</caption>
+					<thead>
+						<tr className="border-b border-slate-200 text-xs font-semibold text-slate-600">
+							<th scope="col" className="py-2 pr-2">
+								Runda
+							</th>
+							<th scope="col" className="py-2 pr-2">
+								Miasto
+							</th>
+							<th scope="col" className="py-2 pr-2 text-right">
+								Odległość
+							</th>
+							<th scope="col" className="py-2 text-right">
+								Punkty
+							</th>
+						</tr>
+					</thead>
+					<tbody>
+						{roundHistory.map(entry => (
+							<tr
+								key={entry.round}
+								className="border-b border-slate-100 last:border-b-0">
+								<td className="py-2 pr-2 text-slate-600">{entry.round}</td>
+								<td className="py-2 pr-2 font-medium text-slate-900">
+									{entry.city}
+								</td>
+								<td className="py-2 pr-2 text-right text-slate-700">
+									{formatDistance(entry.distanceKm)}
+								</td>
+								<td className="py-2 text-right font-semibold text-emerald-700">
+									{entry.score} pkt
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+
+				<div className="mt-6 flex justify-end gap-3">
+					<button
+						type="button"
+						onClick={() => setShowSummary(false)}
+						className="min-h-11 cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">
+						Zamknij
+					</button>
+					<button
+						type="button"
+						aria-disabled={isStartingNewGame}
+						onClick={handleNewGame}
+						className={`min-h-11 rounded-lg px-5 py-2 text-sm font-semibold text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
+							isStartingNewGame
+								? "cursor-wait bg-emerald-600"
+								: "cursor-pointer bg-emerald-700 hover:bg-emerald-800"
+						}`}>
+						{isStartingNewGame ? "Losowanie..." : "Nowa gra"}
+					</button>
+				</div>
+			</dialog>
 		</main>
 	);
 }
