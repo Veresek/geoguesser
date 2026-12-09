@@ -1,66 +1,80 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
-import { Marker } from "react-leaflet";
-import { Popup } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
+import polandOutline from "@/data/poland-outline.json";
 
 const MapContainer = dynamic(
-	async () => {
-		const leaflet = await import("leaflet");
-		leaflet.default.Icon.Default.mergeOptions({
-			iconUrl: "/leaflet/marker-icon.png",
-			iconRetinaUrl: "/leaflet/marker-icon-2x.png",
-			shadowUrl: "/leaflet/marker-shadow.png",
-		});
-
-		return (await import("react-leaflet/MapContainer")).MapContainer;
-	},
+	() =>
+		import("react-leaflet/MapContainer").then(module => module.MapContainer),
 	{ ssr: false },
 );
 
-const MapTilerLayer = dynamic(
-	async () => {
-		const [{ useMap }, { MaptilerLayer }] = await Promise.all([
-			import("react-leaflet"),
-			import("@maptiler/leaflet-maptilersdk"),
-		]);
-
-		return function MapTilerLayer() {
-			const map = useMap();
-
-			useEffect(() => {
-				const layer = new MaptilerLayer({
-					apiKey: process.env.NEXT_PUBLIC_MAPTILER_API_KEY!,
-					style:
-						"https://api.maptiler.com/maps/01a2360c-7041-732b-9891-9714191e64e2/style.json",
-				}).addTo(map);
-
-				return () => {
-					map.removeLayer(layer);
-				};
-			}, [map]);
-
-			return null;
-		};
-	},
+const TileLayer = dynamic(
+	() => import("react-leaflet/TileLayer").then(module => module.TileLayer),
 	{ ssr: false },
 );
+
+const CircleMarker = dynamic(
+	() =>
+		import("react-leaflet/CircleMarker").then(module => module.CircleMarker),
+	{ ssr: false },
+);
+
+const Polygon = dynamic(
+	() => import("react-leaflet/Polygon").then(module => module.Polygon),
+	{ ssr: false },
+);
+
+const Popup = dynamic(
+	() => import("react-leaflet/Popup").then(module => module.Popup),
+	{ ssr: false },
+);
+
+const polandBounds: [[number, number], [number, number]] = [
+	[48.9, 13.9],
+	[55.0, 24.3],
+];
+
+const outsidePoland: [number, number][][] = [
+	[
+		[-85, -180],
+		[-85, 180],
+		[85, 180],
+		[85, -180],
+		[-85, -180],
+	],
+	polandOutline as [number, number][],
+];
 
 export default function Home() {
 	return (
 		<MapContainer
-			center={[49.2125578, 16.62662018]}
-			zoom={14}
-			scrollWheelZoom
+			bounds={polandBounds}
+			maxBounds={polandBounds}
+			maxBoundsViscosity={1}
+			scrollWheelZoom={false}
 			style={{ height: "100vh", width: "100%" }}>
-			<MapTilerLayer />
-			<Marker position={[49.2125578, 16.62662018]}>
+			<TileLayer
+				attribution="&copy; OpenStreetMap contributors &copy; CARTO"
+				url="https://basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}.png?key=cb1_5nfm_1_1433e20ffdf04159417d3db1"
+			/>
+			<Polygon
+				positions={outsidePoland}
+				pathOptions={{
+					color: "#fff",
+					fillColor: "#fff",
+					fillOpacity: 1,
+					fillRule: "evenodd",
+					interactive: false,
+					weight: 0,
+				}}
+			/>
+			<CircleMarker center={[52.1, 19.4]} radius={8}>
 				<Popup>
 					A pretty CSS3 popup. <br /> Easily customizable.
 				</Popup>
-			</Marker>
+			</CircleMarker>
 		</MapContainer>
 	);
 }
