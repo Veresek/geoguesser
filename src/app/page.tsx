@@ -1,80 +1,125 @@
-"use client";
+import { Suspense } from "react";
+import { connection } from "next/server";
+import PolandMapWrapper from "@/components/PolandMapWrapper";
+import type { TargetCity } from "@/components/PolandMap";
 
-import dynamic from "next/dynamic";
-import "leaflet/dist/leaflet.css";
-import polandOutline from "@/data/poland-outline.json";
+function extractTargetCity(data: unknown): TargetCity | null {
+	const record = Array.isArray(data) ? data[0] : data;
+	if (!record || typeof record !== "object") return null;
 
-const MapContainer = dynamic(
-	() =>
-		import("react-leaflet/MapContainer").then(module => module.MapContainer),
-	{ ssr: false },
-);
+	const obj = record as Record<string, unknown>;
+	const lat = Number(obj.lat);
+	const lng = Number(obj.lng);
+	const city = typeof obj.city === "string" ? obj.city : null;
 
-const TileLayer = dynamic(
-	() => import("react-leaflet/TileLayer").then(module => module.TileLayer),
-	{ ssr: false },
-);
+	if (!city || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+		return null;
+	}
 
-const CircleMarker = dynamic(
-	() =>
-		import("react-leaflet/CircleMarker").then(module => module.CircleMarker),
-	{ ssr: false },
-);
+	return { city, lat, lng };
+}
 
-const Polygon = dynamic(
-	() => import("react-leaflet/Polygon").then(module => module.Polygon),
-	{ ssr: false },
-);
+async function fetchRandomCity() {
+	const endpoint = process.env.NEXT_PUBLIC_GET_RANDOM_COUNTRY;
+	if (!endpoint) {
+		return {
+			ok: false as const,
+			error: "Brak NEXT_PUBLIC_GET_RANDOM_COUNTRY w .env.local",
+		};
+	}
 
-const Popup = dynamic(
-	() => import("react-leaflet/Popup").then(module => module.Popup),
-	{ ssr: false },
-);
+	const apiKey =
+		process.env.NEXT_PUBLIC_SUPABASE_API_KEY ??
+		process.env.SUPABASE_API_KEY ??
+		process.env.SUPABASE_ANON_KEY;
 
-const polandBounds: [[number, number], [number, number]] = [
-	[48.9, 13.9],
-	[55.0, 24.3],
-];
+	const headers: HeadersInit = apiKey
+		? {
+				apikey: apiKey,
+				...(apiKey.startsWith("eyJ")
+					? { Authorization: `Bearer ${apiKey}` }
+					: {}),
+			}
+		: {};
 
-const outsidePoland: [number, number][][] = [
-	[
-		[-85, -180],
-		[-85, 180],
-		[85, 180],
-		[85, -180],
-		[-85, -180],
-	],
-	polandOutline as [number, number][],
-];
+	try {
+		let response = await fetch(endpoint, {
+			cache: "no-store",
+			headers,
+		});
+
+		if (response.status === 405) {
+			response = await fetch(endpoint, {
+				method: "POST",
+				cache: "no-store",
+				headers: {
+					...headers,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			});
+		}
+
+		const text = await response.text();
+		if (!response.ok) {
+			return {
+				ok: false as const,
+				error: `HTTP ${response.status}: ${text}`,
+			};
+		}
+
+		try {
+			return { ok: true as const, data: JSON.parse(text) as unknown };
+		} catch {
+			return { ok: true as const, data: text };
+		}
+	} catch (error) {
+		return {
+			ok: false as const,
+			error: error instanceof Error ? error.message : "Błąd pobierania danych",
+		};
+	}
+}
+
+async function RandomCityGame() {
+	await connection();
+	const result = await fetchRandomCity();
+	const targetCity = result.ok ? extractTargetCity(result.data) : null;
+
+	return (
+		<>
+			<PolandMapWrapper targetCity={targetCity} />
+			<aside
+				aria-label="Debug wylosowanego miasta"
+				className="fixed top-4 right-4 z-[1000] max-w-sm rounded-lg border border-slate-300 bg-white/95 p-3 text-xs text-slate-900 shadow-md backdrop-blur-xs">
+				<p className="mb-1 font-semibold text-slate-700">
+					Debug (losowanie z serwera):
+				</p>
+				{result.ok ? (
+					<pre className="max-h-48 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-words text-slate-800">
+						{typeof result.data === "string"
+							? result.data
+							: JSON.stringify(result.data, null, 2)}
+					</pre>
+				) : (
+					<p className="font-mono text-[11px] break-words text-red-700">
+						{result.error}
+					</p>
+				)}
+			</aside>
+		</>
+	);
+}
 
 export default function Home() {
 	return (
-		<MapContainer
-			bounds={polandBounds}
-			maxBounds={polandBounds}
-			maxBoundsViscosity={1}
-			scrollWheelZoom={false}
-			style={{ height: "100vh", width: "100%" }}>
-			<TileLayer
-				attribution="&copy; OpenStreetMap contributors &copy; CARTO"
-				url="https://basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}.png?key=cb1_5nfm_1_1433e20ffdf04159417d3db1"
-			/>
-			<Polygon
-				positions={outsidePoland}
-				pathOptions={{
-					color: "#fff",
-					fillColor: "#fff",
-					fillOpacity: 1,
-					fillRule: "evenodd",
-					interactive: false,
-					weight: 0,
-				}}
-			/>
-			<CircleMarker center={[52.1, 19.4]} radius={8}>
-				<Popup>
-					A pretty CSS3 popup. <br /> Easily customizable.
-				</Popup>
-			</CircleMarker>
-		</MapContainer>
+		<Suspense
+			fallback={
+				<div className="flex h-screen w-full items-center justify-center text-sm text-slate-600">
+					Losowanie miasta...
+				</div>
+			}>
+			<RandomCityGame />
+		</Suspense>
 	);
 }
