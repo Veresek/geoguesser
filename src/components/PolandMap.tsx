@@ -35,7 +35,38 @@ const outsidePoland: [number, number][][] = [
 	polandPolygon,
 ];
 
-const tileUrl = `https://basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}.png?key=${process.env.NEXT_PUBLIC_CARTO_API_KEY}`;
+const fallbackTileUrl =
+	"https://basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}.png";
+
+function haversineKm(
+	lat1: number,
+	lng1: number,
+	lat2: number,
+	lng2: number,
+): number {
+	const R = 6371;
+	const toRad = (d: number) => (d * Math.PI) / 180;
+	const dLat = toRad(lat2 - lat1);
+	const dLng = toRad(lng2 - lng1);
+	const a =
+		Math.sin(dLat / 2) ** 2 +
+		Math.cos(toRad(lat1)) *
+			Math.cos(toRad(lat2)) *
+			Math.sin(dLng / 2) ** 2;
+	return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// 0 km -> 5000 pkt, 50 km -> ok. 3580, 100 km -> ok. 2570, 300 km -> ok. 680
+function calcScore(distanceKm: number): number {
+	return Math.round(5000 * Math.exp(-distanceKm / 150));
+}
+
+function formatDistance(distanceKm: number): string {
+	if (distanceKm < 1) {
+		return `${Math.round(distanceKm * 1000)} m`;
+	}
+	return `${distanceKm.toFixed(1).replace(".", ",")} km`;
+}
 
 function isPointInPoland([lat, lng]: [number, number]): boolean {
 	let inside = false;
@@ -100,8 +131,10 @@ function MapClickHandler({
 
 export default function PolandMap({
 	targetCity,
+	tileUrl = fallbackTileUrl,
 }: {
 	targetCity: TargetCity | null;
+	tileUrl?: string;
 }) {
 	const [markerPosition, setMarkerPosition] = useState<[number, number] | null>(
 		null,
@@ -112,6 +145,21 @@ export default function PolandMap({
 	const targetCoords: [number, number] | null = targetCity
 		? [targetCity.lat, targetCity.lng]
 		: null;
+	const roundResult =
+		isLocked && markerPosition && targetCity
+			? (() => {
+					const distanceKm = haversineKm(
+						markerPosition[0],
+						markerPosition[1],
+						targetCity.lat,
+						targetCity.lng,
+					);
+					return {
+						distanceKm,
+						score: calcScore(distanceKm),
+					};
+				})()
+			: null;
 
 	function handleConfirm() {
 		if (!canConfirm) return;
@@ -182,6 +230,37 @@ export default function PolandMap({
 					</CircleMarker>
 				)}
 			</MapContainer>
+
+			<div
+				aria-live="polite"
+				className="pointer-events-none fixed bottom-22 right-5 z-[1000] sm:bottom-8 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
+				{roundResult && targetCity && (
+					<section
+						aria-label="Wynik rundy"
+						className="pointer-events-auto rounded-xl border border-slate-300 bg-white/95 px-5 py-3 text-center text-slate-900 shadow-lg backdrop-blur-xs">
+						<p className="text-xs font-medium text-slate-600">
+							Cel:{" "}
+							<span className="font-semibold text-slate-900">
+								{targetCity.city}
+							</span>
+						</p>
+						<div className="mt-1 flex items-baseline justify-center gap-4">
+							<p className="text-sm text-slate-700">
+								Odległość:{" "}
+								<span className="font-semibold text-slate-900">
+									{formatDistance(roundResult.distanceKm)}
+								</span>
+							</p>
+							<p className="text-sm text-slate-700">
+								Wynik:{" "}
+								<span className="text-base font-bold text-emerald-700">
+									{roundResult.score} / 5000 pkt
+								</span>
+							</p>
+						</div>
+					</section>
+				)}
+			</div>
 
 			<button
 				type="button"

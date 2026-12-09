@@ -9,8 +9,10 @@ const PolandMap = dynamic(() => import("@/components/PolandMap"), {
 
 export default function PolandMapWrapper({
 	targetCity,
+	tileUrl,
 }: {
 	targetCity: TargetCity | null;
+	tileUrl: string;
 }) {
-	return <PolandMap targetCity={targetCity} />;
+	return <PolandMap targetCity={targetCity} tileUrl={tileUrl} />;
 }

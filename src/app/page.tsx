@@ -20,16 +20,16 @@ function extractTargetCity(data: unknown): TargetCity | null {
 }
 
 async function fetchRandomCity() {
-	const endpoint = process.env.NEXT_PUBLIC_GET_RANDOM_COUNTRY;
+	const endpoint = process.env.GET_RANDOM_COUNTRY;
 	if (!endpoint) {
 		return {
 			ok: false as const,
-			error: "Brak NEXT_PUBLIC_GET_RANDOM_COUNTRY w .env.local",
+			error: "Brak GET_RANDOM_COUNTRY w .env.local",
 		};
 	}
 
 	const apiKey =
-		process.env.NEXT_PUBLIC_SUPABASE_API_KEY ??
+		process.env.SUPABASE_API_KEY ??
 		process.env.SUPABASE_API_KEY ??
 		process.env.SUPABASE_ANON_KEY;
 
@@ -85,10 +85,14 @@ async function RandomCityGame() {
 	await connection();
 	const result = await fetchRandomCity();
 	const targetCity = result.ok ? extractTargetCity(result.data) : null;
+	const cartoApiKey = process.env.CARTO_API_KEY;
+	const tileUrl = cartoApiKey
+		? `https://basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}.png?key=${cartoApiKey}`
+		: "https://basemaps.cartocdn.com/rastertiles/light_nolabels/{z}/{x}/{y}.png";
 
 	return (
 		<>
-			<PolandMapWrapper targetCity={targetCity} />
+			<PolandMapWrapper targetCity={targetCity} tileUrl={tileUrl} />
 			<aside
 				aria-label="Debug wylosowanego miasta"
 				className="fixed top-4 right-4 z-[1000] max-w-sm rounded-lg border border-slate-300 bg-white/95 p-3 text-xs text-slate-900 shadow-md backdrop-blur-xs">
