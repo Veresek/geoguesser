@@ -5,6 +5,7 @@ import "leaflet/dist/leaflet.css";
 import { MapContainer } from "react-leaflet/MapContainer";
 import { TileLayer } from "react-leaflet/TileLayer";
 import { Polygon } from "react-leaflet/Polygon";
+import { Rectangle } from "react-leaflet/Rectangle";
 import { CircleMarker } from "react-leaflet/CircleMarker";
 import { Polyline } from "react-leaflet/Polyline";
 import { Tooltip } from "react-leaflet/Tooltip";
@@ -29,6 +30,7 @@ const polandBounds: [[number, number], [number, number]] = [
 	[48.9, 13.9],
 	[55.0, 24.3],
 ];
+type GeographicBounds = [[number, number], [number, number]];
 
 const outsidePoland: [number, number][][] = [
 	[
@@ -109,6 +111,82 @@ function MapRoundReset({ resetToken }: { resetToken: string }) {
 	return null;
 }
 
+function MapViewportTracker({
+	onChange,
+}: {
+	onChange: (bounds: GeographicBounds) => void;
+}) {
+	const map = useMap();
+
+	useEffect(() => {
+		const updateBounds = () => {
+			const bounds = map.getBounds();
+			onChange([
+				[bounds.getSouth(), bounds.getWest()],
+				[bounds.getNorth(), bounds.getEast()],
+			]);
+		};
+
+		updateBounds();
+		map.on("moveend", updateBounds);
+		map.on("resize", updateBounds);
+		return () => {
+			map.off("moveend", updateBounds);
+			map.off("resize", updateBounds);
+		};
+	}, [map, onChange]);
+
+	return null;
+}
+
+function MapOverview({
+	viewBounds,
+	tileUrl,
+}: {
+	viewBounds: GeographicBounds;
+	tileUrl: string;
+}) {
+	return (
+		<div
+			role="img"
+			aria-label="Mapa Polski z zaznaczonym obszarem aktualnie widocznym na dużej mapie"
+			className="fixed right-5 bottom-24 z-[1000] h-40 w-60 overflow-hidden rounded-xl border border-slate-300 bg-white shadow-lg">
+			<MapContainer
+				bounds={polandBounds}
+				zoomControl={false}
+				attributionControl={false}
+				scrollWheelZoom={false}
+				doubleClickZoom={false}
+				dragging={false}
+				touchZoom={false}
+				keyboard={false}
+				className="h-full w-full">
+				<TileLayer url={tileUrl} />
+				<Polygon
+					positions={polandPolygon}
+					pathOptions={{
+						color: "#047857",
+						weight: 1,
+						fillColor: "#a7f3d0",
+						fillOpacity: 0.25,
+						interactive: false,
+					}}
+				/>
+				<Rectangle
+					bounds={viewBounds}
+					pathOptions={{
+						color: "#1d4ed8",
+						weight: 2,
+						fillColor: "#3b82f6",
+						fillOpacity: 0.25,
+						interactive: false,
+					}}
+				/>
+			</MapContainer>
+		</div>
+	);
+}
+
 function MapClickHandler({
 	disabled,
 	onSelect,
@@ -143,6 +221,8 @@ export default function PolandMap({
 	const [cities, setCities] = useState<PublicTargetCity[]>(initialCities);
 	const [gameError, setGameError] = useState<string | null>(initialError);
 	const [gameId, setGameId] = useState<string | null>(initialGameId);
+	const [mapViewBounds, setMapViewBounds] =
+		useState<GeographicBounds | null>(null);
 	const [currentRound, setCurrentRound] = useState(0);
 	const [markerPosition, setMarkerPosition] = useState<[number, number] | null>(
 		null,
@@ -151,6 +231,7 @@ export default function PolandMap({
 	const [roundHistory, setRoundHistory] = useState<RoundSummary[]>([]);
 	const [showSummary, setShowSummary] = useState(false);
 	const [isStartingNewGame, setIsStartingNewGame] = useState(false);
+	const [isSavingGame, setIsSavingGame] = useState(false);
 	const [isSubmittingGuess, setIsSubmittingGuess] = useState(false);
 	const [isLoadingNextRound, setIsLoadingNextRound] = useState(false);
 	const summaryDialogRef = useRef<HTMLDialogElement>(null);
@@ -233,10 +314,37 @@ export default function PolandMap({
 	}
 
 	async function handleNextOrSummary() {
-		if (!isLocked || isLoadingNextRound) return;
+		if (!isLocked || isLoadingNextRound || isSavingGame) return;
 
 		if (isLastRound) {
-			setShowSummary(true);
+			if (!gameId) {
+				setGameError("Brak identyfikatora gry. Rozpocznij nową grę.");
+				return;
+			}
+
+			setIsSavingGame(true);
+			setGameError(null);
+			try {
+				const response = await fetch("/api/game/complete", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ gameId, username: playerName }),
+				});
+				const payload = (await response.json()) as { error?: string };
+				if (!response.ok) {
+					setGameError(payload.error ?? "Nie udało się zapisać wyniku gry.");
+					return;
+				}
+				setShowSummary(true);
+			} catch (error) {
+				setGameError(
+					error instanceof Error
+						? error.message
+						: "Błąd podczas zapisywania wyniku gry.",
+				);
+			} finally {
+				setIsSavingGame(false);
+			}
 			return;
 		}
 
@@ -339,6 +447,7 @@ export default function PolandMap({
 				<TileLayer url={tileUrl} />
 				<MapZoomBounds />
 				<MapRoundReset resetToken={`${gameId}-${currentRound}`} />
+				<MapViewportTracker onChange={setMapViewBounds} />
 				<Polygon
 					positions={outsidePoland}
 					pathOptions={{
@@ -398,6 +507,9 @@ export default function PolandMap({
 					</CircleMarker>
 				)}
 			</MapContainer>
+			{mapViewBounds && (
+				<MapOverview viewBounds={mapViewBounds} tileUrl={tileUrl} />
+			)}
 
 			<header className="fixed top-4 left-14 right-4 z-[1000] flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-300 bg-white/95 px-4 py-2 text-sm text-slate-900 shadow-md backdrop-blur-xs sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
 				<p className="font-semibold text-slate-800">
@@ -414,16 +526,28 @@ export default function PolandMap({
 				</p>
 				<button
 					type="button"
-					aria-disabled={isStartingNewGame}
+					disabled={isStartingNewGame || isSavingGame}
 					onClick={handleNewGame}
 					className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
-						isStartingNewGame
+						isStartingNewGame || isSavingGame
 							? "cursor-wait border border-slate-300 bg-slate-100 text-slate-600"
 							: "cursor-pointer bg-slate-900 text-white hover:bg-slate-800"
 					}`}>
-					{isStartingNewGame ? "Losowanie..." : "Nowa gra"}
+					{isStartingNewGame
+						? "Losowanie..."
+						: isSavingGame
+							? "Zapisywanie..."
+							: "Nowa gra"}
 				</button>
 			</header>
+
+			{targetCity && !isLocked && (
+				<p
+					aria-live="polite"
+					className="fixed right-4 bottom-20 left-4 z-[1000] truncate text-center text-3xl font-black tracking-tight text-slate-950 [text-shadow:0_1px_5px_white] sm:right-auto sm:bottom-8 sm:left-1/2 sm:max-w-[calc(100vw-8rem)] sm:-translate-x-1/2 sm:text-4xl">
+					{targetCity.city}
+				</p>
+			)}
 
 			{gameError && (
 				<p
@@ -469,7 +593,7 @@ export default function PolandMap({
 					type="button"
 					aria-disabled={!canConfirm}
 					onClick={handleConfirm}
-					className={`absolute bottom-8 right-5 z-[1000] min-h-11 rounded-lg px-5 py-2.5 text-sm font-semibold shadow-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
+					className={`absolute bottom-8 right-5 z-[1000] flex min-h-11 w-60 items-center justify-center rounded-lg px-5 py-2.5 text-sm font-semibold shadow-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
 						canConfirm
 							? "cursor-pointer bg-emerald-700 text-white hover:bg-emerald-800"
 							: "cursor-not-allowed border border-slate-300 bg-slate-100 text-slate-600"
@@ -479,11 +603,13 @@ export default function PolandMap({
 			) : (
 				<button
 					type="button"
-					disabled={isLoadingNextRound}
+					disabled={isLoadingNextRound || isSavingGame}
 					onClick={handleNextOrSummary}
-					className="absolute bottom-8 right-5 z-[1000] min-h-11 cursor-pointer rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-md transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-wait disabled:bg-slate-600">
-					{isLoadingNextRound
-						? "Losowanie miasta..."
+					className="absolute bottom-8 right-5 z-[1000] flex min-h-11 w-60 cursor-pointer items-center justify-center rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-md transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-wait disabled:bg-slate-600">
+					{isSavingGame
+						? "Zapisywanie..."
+						: isLoadingNextRound
+							? "Losowanie miasta..."
 						: isLastRound
 							? "Podsumowanie"
 							: "Następna runda"}

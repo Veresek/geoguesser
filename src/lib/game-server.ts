@@ -10,11 +10,15 @@ type ServerTargetCity = Omit<TargetCity, "id"> & { id: string };
 type AddCityResult =
 	| { ok: true; city: PublicTargetCity }
 	| { ok: false; error: string; status: number };
+type CompletedRound = { cityName: string; points: number };
 type ServerGame = {
 	id: string;
 	cities: ServerTargetCity[];
 	currentRoundIndex: number;
 	completedRounds: Set<number>;
+	roundResults: Map<number, CompletedRound>;
+	databaseGameId?: string | number;
+	isSaved: boolean;
 	pendingNextCity?: {
 		roundIndex: number;
 		promise: Promise<AddCityResult>;
@@ -70,6 +74,8 @@ export function createServerGame(cities: TargetCity[]) {
 		cities: normalizedCities,
 		currentRoundIndex: 0,
 		completedRounds: new Set(),
+		roundResults: new Map(),
+		isSaved: false,
 	});
 
 	return {
@@ -82,6 +88,71 @@ export function getPublicCities(gameId: string): PublicTargetCity[] | null {
 	const game = games.get(gameId);
 	if (!game) return null;
 	return game.cities.map(({ id, city }) => ({ id, city }));
+}
+
+export function getCompletedGameForPersistence(gameId: string):
+	| {
+			ok: true;
+			game: {
+				totalPoints: number;
+				rounds: CompletedRound[];
+				databaseGameId?: string | number;
+				isSaved: boolean;
+			};
+	  }
+	| { ok: false; error: string; status: number } {
+	const game = games.get(gameId);
+	if (!game) {
+		return { ok: false, error: "Nieznana lub wygasła gra.", status: 404 };
+	}
+	if (game.completedRounds.size !== ROUNDS_PER_GAME) {
+		return {
+			ok: false,
+			error: "Nie można zapisać gry przed ukończeniem wszystkich rund.",
+			status: 409,
+		};
+	}
+
+	const rounds: CompletedRound[] = [];
+	for (let roundIndex = 0; roundIndex < ROUNDS_PER_GAME; roundIndex += 1) {
+		const city = game.cities[roundIndex];
+		const result = game.roundResults.get(roundIndex);
+		if (!city || !result) {
+			return {
+				ok: false,
+				error: "Brakuje wyniku jednej z rund.",
+				status: 409,
+			};
+		}
+		rounds.push(result);
+	}
+
+	return {
+		ok: true,
+		game: {
+			totalPoints: rounds.reduce((sum, round) => sum + round.points, 0),
+			rounds,
+			databaseGameId: game.databaseGameId,
+			isSaved: game.isSaved,
+		},
+	};
+}
+
+export function setDatabaseGameId(
+	gameId: string,
+	databaseGameId: string | number,
+): boolean {
+	const game = games.get(gameId);
+	if (!game || game.databaseGameId !== undefined) return false;
+	game.databaseGameId = databaseGameId;
+	return true;
+}
+
+export function markGameAsSaved(gameId: string): boolean {
+	const game = games.get(gameId);
+	if (!game || game.databaseGameId === undefined) return false;
+	game.isSaved = true;
+	return true;
 }
 
 export async function appendNextGameCity(
@@ -199,6 +270,10 @@ export function submitGuess(input: SubmitGuessInput):
 	const distanceKm = haversineKm(input.lat, input.lng, target.lat, target.lng);
 	const score = calculateScore(distanceKm);
 	game.completedRounds.add(input.roundIndex);
+	game.roundResults.set(input.roundIndex, {
+		cityName: target.city,
+		points: score,
+	});
 
 	return {
 		ok: true,

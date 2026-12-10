@@ -1,36 +1,92 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
-const leaderboard = [
-	{ nick: "MapaMistrz", score: 24980 },
-	{ nick: "KrakowskiOdkrywca", score: 24720 },
-	{ nick: "ZgadujZgadula", score: 24350 },
-	{ nick: "Nadwiślański", score: 23980 },
-	{ nick: "GeoKasia", score: 23640 },
-	{ nick: "BiałyOrzeł", score: 23210 },
-	{ nick: "PółnocnySzlak", score: 22870 },
-	{ nick: "WędrownyKret", score: 22450 },
-	{ nick: "WarszawskiWilk", score: 22030 },
-	{ nick: "MapaNaPamięć", score: 21680 },
-	{ nick: "GórskiKompas", score: 21240 },
-	{ nick: "SzybkiAtlas", score: 20890 },
-	{ nick: "Poznanianka", score: 20410 },
-	{ nick: "SosnowyLas", score: 19970 },
-	{ nick: "Geograficznie", score: 19520 },
-	{ nick: "TropicielPL", score: 19080 },
-	{ nick: "MazurskiRejs", score: 18560 },
-	{ nick: "MiejskiOdkrywca", score: 17940 },
-	{ nick: "MapaMarta", score: 17120 },
-	{ nick: "OstatniNaLiście", score: 15830 },
-];
+type LeaderboardGame = {
+	id: string;
+	username: string;
+	points: number;
+	rounds: { cityName: string; points: number }[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+function isLeaderboardGame(value: unknown): value is LeaderboardGame {
+	if (!isRecord(value) || !Array.isArray(value.rounds)) return false;
+	return (
+		typeof value.id === "string" &&
+		typeof value.username === "string" &&
+		typeof value.points === "number" &&
+		Number.isFinite(value.points) &&
+		value.rounds.every(
+			(round: unknown) =>
+				isRecord(round) &&
+				typeof round.cityName === "string" &&
+				typeof round.points === "number" &&
+				Number.isFinite(round.points),
+		)
+	);
+}
+
+function isLeaderboardResponse(
+	value: unknown,
+): value is { games: LeaderboardGame[]; error?: string } {
+	return (
+		isRecord(value) &&
+		Array.isArray(value.games) &&
+		value.games.every(isLeaderboardGame)
+	);
+}
 
 export default function StartScreen() {
 	const router = useRouter();
 	const [nick, setNick] = useState("");
 	const [error, setError] = useState<string | null>(null);
+	const [leaderboard, setLeaderboard] = useState<LeaderboardGame[]>([]);
+	const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
+	const [isLoadingLeaderboard, setIsLoadingLeaderboard] = useState(true);
+	const [expandedGameId, setExpandedGameId] = useState<string | null>(null);
+
+	useEffect(() => {
+		let isActive = true;
+		void fetch("/api/leaderboard")
+			.then(async response => {
+				const payload: unknown = await response.json();
+				if (!response.ok) {
+					const message =
+						payload &&
+						typeof payload === "object" &&
+						typeof (payload as Record<string, unknown>).error === "string"
+							? (payload as { error: string }).error
+							: "Nie udało się pobrać rankingu.";
+					throw new Error(message);
+				}
+				if (!isLeaderboardResponse(payload)) {
+					throw new Error("Otrzymano nieprawidłowe dane rankingu.");
+				}
+				if (isActive) setLeaderboard(payload.games);
+			})
+			.catch(fetchError => {
+				if (isActive) {
+					setLeaderboardError(
+						fetchError instanceof Error
+							? fetchError.message
+							: "Nie udało się pobrać rankingu.",
+					);
+				}
+			})
+			.finally(() => {
+				if (isActive) setIsLoadingLeaderboard(false);
+			});
+
+		return () => {
+			isActive = false;
+		};
+	}, []);
 
 	function handleStart(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -178,14 +234,14 @@ export default function StartScreen() {
 									Top 20 gier
 								</h2>
 							</div>
-							<span className="rounded-full bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-800">
-								DANE DEMO
+							<span className="rounded-full bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
+								ONLINE
 							</span>
 						</div>
 						<div className="max-h-[34rem] overflow-auto">
 							<table className="w-full border-collapse text-left text-sm">
 								<caption className="sr-only">
-									20 najlepszych gier — przykładowe dane demonstracyjne
+									20 najlepszych gier. Kliknij grę, aby zobaczyć wyniki rund.
 								</caption>
 								<thead className="sticky top-0 bg-slate-50 text-[11px] font-bold tracking-wide text-slate-500">
 									<tr>
@@ -201,36 +257,123 @@ export default function StartScreen() {
 									</tr>
 								</thead>
 								<tbody>
-									{leaderboard.map((entry, index) => (
-										<tr
-											key={entry.nick}
-											className="border-t border-slate-100 transition-colors hover:bg-emerald-50/60">
-											<td className="px-5 py-3 sm:px-7">
-												<span
-													className={`inline-flex size-7 items-center justify-center rounded-lg text-xs font-extrabold ${
-														index < 3
-															? "bg-emerald-100 text-emerald-800"
-															: "bg-slate-100 text-slate-500"
-													}`}>
-													{index + 1}
-												</span>
-											</td>
-											<td className="px-3 py-3 font-semibold text-slate-800">
-												{entry.nick}
-											</td>
-											<td className="px-5 py-3 text-right font-bold tabular-nums text-slate-900 sm:px-7">
-												{entry.score.toLocaleString("pl-PL")}
-												<span className="ml-1 text-xs font-medium text-slate-400">
-													pkt
-												</span>
+									{isLoadingLeaderboard ? (
+										<tr>
+											<td
+												colSpan={3}
+												className="px-5 py-8 text-center text-sm text-slate-500">
+												Pobieranie rankingu...
 											</td>
 										</tr>
-									))}
+									) : leaderboardError ? (
+										<tr>
+											<td
+												colSpan={3}
+												role="alert"
+												className="px-5 py-8 text-center text-sm text-red-700">
+												{leaderboardError}
+											</td>
+										</tr>
+									) : leaderboard.length === 0 ? (
+										<tr>
+											<td
+												colSpan={3}
+												className="px-5 py-8 text-center text-sm text-slate-500">
+												Brak zapisanych gier.
+											</td>
+										</tr>
+									) : (
+										leaderboard.map((entry, index) => {
+											const isExpanded = expandedGameId === entry.id;
+											return (
+												<Fragment key={entry.id}>
+													<tr
+														className="border-t border-slate-100 transition-colors hover:bg-emerald-50/60">
+														<td className="px-5 py-3 sm:px-7">
+															<span
+																className={`inline-flex size-7 items-center justify-center rounded-lg text-xs font-extrabold ${
+																	index < 3
+																		? "bg-emerald-100 text-emerald-800"
+																		: "bg-slate-100 text-slate-500"
+																}`}>
+																{index + 1}
+															</span>
+														</td>
+														<td className="px-3 py-3 font-semibold text-slate-800">
+															<button
+																type="button"
+																aria-expanded={isExpanded}
+																aria-controls={`rounds-${entry.id}`}
+																onClick={() =>
+																	setExpandedGameId(
+																		isExpanded ? null : entry.id,
+																	)
+																}
+																className="inline-flex cursor-pointer items-center gap-2 text-left hover:text-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
+																{entry.username}
+																<svg
+																	aria-hidden="true"
+																	viewBox="0 0 20 20"
+																	fill="none"
+																	className={`size-4 transition-transform ${isExpanded ? "rotate-180" : ""}`}>
+																	<path
+																		d="m5 7.5 5 5 5-5"
+																		stroke="currentColor"
+																		strokeWidth="1.7"
+																		strokeLinecap="round"
+																		strokeLinejoin="round"
+																	/>
+																</svg>
+															</button>
+														</td>
+														<td className="px-5 py-3 text-right font-bold tabular-nums text-slate-900 sm:px-7">
+															{entry.points.toLocaleString("pl-PL")}
+															<span className="ml-1 text-xs font-medium text-slate-400">
+																pkt
+															</span>
+														</td>
+													</tr>
+													{isExpanded && (
+														<tr
+															key={`${entry.id}-rounds`}
+															id={`rounds-${entry.id}`}
+															className="bg-slate-50">
+															<td colSpan={3} className="px-5 py-3 sm:px-7">
+																{entry.rounds.length > 0 ? (
+																	<ul className="space-y-2">
+																		{entry.rounds.map((round, roundIndex) => (
+																			<li
+																				key={`${roundIndex}-${round.cityName}`}
+																				className="flex items-center justify-between gap-4 text-sm">
+																				<span className="text-slate-700">
+																					<span className="mr-2 text-xs text-slate-400">
+																						Runda {roundIndex + 1}
+																					</span>
+																					{round.cityName}
+																				</span>
+																				<span className="shrink-0 font-semibold tabular-nums text-emerald-800">
+																					{round.points.toLocaleString("pl-PL")} pkt
+																				</span>
+																			</li>
+																		))}
+																	</ul>
+																) : (
+																	<p className="text-sm text-slate-500">
+																		Brak zapisanych rund dla tej gry.
+																	</p>
+																)}
+															</td>
+														</tr>
+													)}
+												</Fragment>
+											);
+										})
+									)}
 								</tbody>
 							</table>
 						</div>
 						<p className="border-t border-slate-100 px-5 py-3 text-center text-xs text-slate-400 sm:px-7">
-							Wyniki demonstracyjne — ranking online pojawi się wkrótce.
+							Kliknij nick gracza, aby zobaczyć miasta i punkty z każdej rundy.
 						</p>
 					</section>
 				</div>
