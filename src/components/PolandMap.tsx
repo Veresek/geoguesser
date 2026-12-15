@@ -150,7 +150,7 @@ function MapOverview({
 		<div
 			role="img"
 			aria-label="Mapa Polski z zaznaczonym obszarem aktualnie widocznym na dużej mapie"
-			className="fixed right-5 bottom-24 z-[1000] h-40 w-60 overflow-hidden rounded-xl border border-slate-300 bg-white shadow-lg">
+			className="fixed top-20 right-3 bottom-auto z-[1000] h-24 w-36 overflow-hidden rounded-xl border border-slate-300 bg-white shadow-lg sm:top-auto sm:right-5 sm:bottom-24 sm:h-40 sm:w-60">
 			<MapContainer
 				bounds={polandBounds}
 				zoomControl={false}
@@ -442,6 +442,7 @@ export default function PolandMap({
 				bounds={polandBounds}
 				maxBounds={polandBounds}
 				maxBoundsViscosity={1}
+				zoomControl={false}
 				scrollWheelZoom={true}
 				className="h-full w-full">
 				<TileLayer url={tileUrl} />
@@ -511,16 +512,16 @@ export default function PolandMap({
 				<MapOverview viewBounds={mapViewBounds} tileUrl={tileUrl} />
 			)}
 
-			<header className="fixed top-4 left-14 right-4 z-[1000] flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-300 bg-white/95 px-4 py-2 text-sm text-slate-900 shadow-md backdrop-blur-xs sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
-				<p className="font-semibold text-slate-800">
+			<header className="fixed top-4 right-4 left-4 z-[1000] flex flex-nowrap items-center justify-between gap-1 rounded-xl border border-slate-300 bg-white/95 px-2 py-2 text-[10px] text-slate-900 shadow-md backdrop-blur-xs sm:left-1/2 sm:right-auto sm:gap-3 sm:px-4 sm:text-sm sm:-translate-x-1/2">
+				<p className="shrink-0 whitespace-nowrap font-semibold text-slate-800">
 					Runda {Math.min(currentRound + 1, totalRounds)} / {totalRounds}
 				</p>
 				{playerName && (
-					<p className="text-slate-600">
+					<p className="min-w-0 flex-1 truncate whitespace-nowrap text-slate-600">
 						Gracz: <span className="font-semibold text-slate-800">{playerName}</span>
 					</p>
 				)}
-				<p className="text-slate-700">
+				<p className="shrink-0 whitespace-nowrap text-slate-700">
 					Suma:{" "}
 					<span className="font-bold text-emerald-700">{totalScore} pkt</span>
 				</p>
@@ -528,7 +529,7 @@ export default function PolandMap({
 					type="button"
 					disabled={isStartingNewGame || isSavingGame}
 					onClick={handleNewGame}
-					className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
+					className={`min-h-8 shrink-0 rounded-lg px-2 py-1 text-[10px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:min-h-9 sm:px-3.5 sm:py-1.5 sm:text-xs ${
 						isStartingNewGame || isSavingGame
 							? "cursor-wait border border-slate-300 bg-slate-100 text-slate-600"
 							: "cursor-pointer bg-slate-900 text-white hover:bg-slate-800"
@@ -559,7 +560,7 @@ export default function PolandMap({
 
 			<div
 				aria-live="polite"
-				className="pointer-events-none fixed bottom-22 right-5 z-[1000] sm:bottom-8 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
+				className="pointer-events-none fixed bottom-22 right-4 left-4 z-[1000] sm:bottom-8 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
 				{currentResult && targetCity && (
 					<section
 						aria-label="Wynik rundy"
@@ -593,7 +594,7 @@ export default function PolandMap({
 					type="button"
 					aria-disabled={!canConfirm}
 					onClick={handleConfirm}
-					className={`absolute bottom-8 right-5 z-[1000] flex min-h-11 w-60 items-center justify-center rounded-lg px-5 py-2.5 text-sm font-semibold shadow-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${
+					className={`absolute bottom-8 right-4 left-4 z-[1000] flex min-h-11 w-auto items-center justify-center rounded-lg px-5 py-2.5 text-sm font-semibold shadow-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:right-5 sm:left-auto sm:w-60 ${
 						canConfirm
 							? "cursor-pointer bg-emerald-700 text-white hover:bg-emerald-800"
 							: "cursor-not-allowed border border-slate-300 bg-slate-100 text-slate-600"
@@ -605,7 +606,7 @@ export default function PolandMap({
 					type="button"
 					disabled={isLoadingNextRound || isSavingGame}
 					onClick={handleNextOrSummary}
-					className="absolute bottom-8 right-5 z-[1000] flex min-h-11 w-60 cursor-pointer items-center justify-center rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-md transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-wait disabled:bg-slate-600">
+					className="absolute bottom-8 right-4 left-4 z-[1000] flex min-h-11 w-auto cursor-pointer items-center justify-center rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-md transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-wait disabled:bg-slate-600 sm:right-5 sm:left-auto sm:w-60">
 					{isSavingGame
 						? "Zapisywanie..."
 						: isLoadingNextRound

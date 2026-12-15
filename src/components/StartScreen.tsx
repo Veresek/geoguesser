@@ -176,7 +176,7 @@ export default function StartScreen() {
 									aria-describedby={error ? "nick-error" : "nick-hint"}
 									aria-invalid={Boolean(error)}
 									placeholder="np. MapaMistrz"
-									className="mx-1 h-12 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-100"
+									className="mx-1 h-12 min-h-12 w-full min-w-0 flex-none rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-medium text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-100 sm:w-auto sm:flex-1"
 								/>
 								<button
 									type="submit"
