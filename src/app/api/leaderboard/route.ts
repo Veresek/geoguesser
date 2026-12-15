@@ -8,6 +8,7 @@ type DatabaseGame = {
 	id: string | number;
 	username: string;
 	points: number;
+	is_finished: true;
 };
 
 type DatabaseRound = {
@@ -31,7 +32,8 @@ function isDatabaseGame(value: unknown): value is DatabaseGame {
 		(typeof value.id !== "number" || Number.isFinite(value.id)) &&
 		typeof value.username === "string" &&
 		typeof value.points === "number" &&
-		Number.isFinite(value.points)
+		Number.isFinite(value.points) &&
+		value.is_finished === true
 	);
 }
 
@@ -129,7 +131,8 @@ export async function GET() {
 	const { apiKey, origin: supabaseOrigin } = config;
 
 	const gamesUrl = new URL("/rest/v1/games", supabaseOrigin);
-	gamesUrl.searchParams.set("select", "id,username,points");
+	gamesUrl.searchParams.set("select", "id,username,points,is_finished");
+	gamesUrl.searchParams.set("is_finished", "eq.true");
 	gamesUrl.searchParams.set("order", "points.desc");
 	gamesUrl.searchParams.set("limit", "20");
 

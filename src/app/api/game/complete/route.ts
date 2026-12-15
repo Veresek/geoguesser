@@ -36,7 +36,7 @@ async function databaseError(response: Response, table: string) {
 		}
 
 		console.error(`Game save failed: permission denied for table ${table}.`);
-		return "Brak uprawnień do zapisu w Supabase. Wykonaj: GRANT SELECT, INSERT ON TABLE public.games, public.rounds TO service_role;";
+		return "Brak uprawnień do zapisu w Supabase. Wykonaj: GRANT SELECT, INSERT, UPDATE ON TABLE public.games TO service_role; GRANT SELECT, INSERT ON TABLE public.rounds TO service_role;";
 	}
 
 	console.error(
@@ -106,6 +106,7 @@ export async function POST(request: Request) {
 				body: JSON.stringify({
 					username,
 					points: completed.game.totalPoints,
+					is_finished: false,
 				}),
 			});
 		} catch (error) {
@@ -187,6 +188,37 @@ export async function POST(request: Request) {
 		);
 		return NextResponse.json(
 			{ error: "Nie udało się połączyć z bazą danych podczas zapisu rund." },
+			{ status: 502 },
+		);
+	}
+
+	const gamesUrl = new URL("/rest/v1/games", config.origin);
+	gamesUrl.searchParams.set("id", `eq.${databaseGameId}`);
+	try {
+		const gameResponse = await fetch(gamesUrl, {
+			method: "PATCH",
+			cache: "no-store",
+			headers: {
+				...getSupabaseRestHeaders(config.apiKey),
+				"Content-Type": "application/json",
+				Prefer: "return=minimal",
+			},
+			body: JSON.stringify({ is_finished: true }),
+		});
+
+		if (!gameResponse.ok) {
+			return NextResponse.json(
+				{ error: await databaseError(gameResponse, "games") },
+				{ status: 502 },
+			);
+		}
+	} catch (error) {
+		console.error(
+			"Game completion update failed:",
+			error instanceof Error ? error.message : "Unknown network error.",
+		);
+		return NextResponse.json(
+			{ error: "Nie udało się oznaczyć gry jako ukończonej." },
 			{ status: 502 },
 		);
 	}

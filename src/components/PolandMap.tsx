@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import { MapContainer } from "react-leaflet/MapContainer";
 import { TileLayer } from "react-leaflet/TileLayer";
@@ -235,6 +235,7 @@ export default function PolandMap({
 	const [isSubmittingGuess, setIsSubmittingGuess] = useState(false);
 	const [isLoadingNextRound, setIsLoadingNextRound] = useState(false);
 	const summaryDialogRef = useRef<HTMLDialogElement>(null);
+	const isStartingNewGameRef = useRef(false);
 
 	useEffect(() => {
 		const dialog = summaryDialogRef.current;
@@ -393,9 +394,10 @@ export default function PolandMap({
 		}
 	}
 
-	async function handleNewGame() {
-		if (isStartingNewGame) return;
+	const handleNewGame = useCallback(async () => {
+		if (isStartingNewGameRef.current) return;
 
+		isStartingNewGameRef.current = true;
 		setIsStartingNewGame(true);
 		setGameError(null);
 
@@ -432,9 +434,16 @@ export default function PolandMap({
 					: "Błąd podczas losowania nowej gry.",
 			);
 		} finally {
+			isStartingNewGameRef.current = false;
 			setIsStartingNewGame(false);
 		}
-	}
+	}, []);
+
+	useEffect(() => {
+		if (!initialGameId && !initialError) {
+			void Promise.resolve().then(handleNewGame);
+		}
+	}, [handleNewGame, initialError, initialGameId]);
 
 	return (
 		<main className="relative h-screen w-full">
@@ -527,7 +536,11 @@ export default function PolandMap({
 				</p>
 				<button
 					type="button"
-					disabled={isStartingNewGame || isSavingGame}
+					disabled={
+						isStartingNewGame ||
+						isSavingGame ||
+						(!gameId && !gameError)
+					}
 					onClick={handleNewGame}
 					className={`min-h-8 shrink-0 rounded-lg px-2 py-1 text-[10px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 sm:min-h-9 sm:px-3.5 sm:py-1.5 sm:text-xs ${
 						isStartingNewGame || isSavingGame
